@@ -26,7 +26,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "rm -rf dist && esbuild src/index.ts --bundle --platform=neutral --format=esm --outfile=dist/index.js --sourcemap --resolve-extensions=.ts,.tsx,.js,.json --external:zod --external:node:* && tsc --emitDeclarationOnly --outDir dist",
+    "build": "rm -rf dist && esbuild src/index.ts --bundle --platform=neutral --conditions=bun --format=esm --outfile=dist/index.js --sourcemap --resolve-extensions=.ts,.tsx,.js,.json --external:zod --external:node:* && tsc --emitDeclarationOnly --outDir dist",
     "typecheck": "tsc --noEmit",
     "typecheck:all": "tsc --noEmit -p tsconfig.check.json",
     "check": "bun test",
@@ -53,7 +53,7 @@
   },
   "homepage": "https://github.com/dharmax/llm-utils#readme",
   "dependencies": {
-    "@dharmax/pubsub": "file:../pubsub",
+    "@dharmax/pubsub": "github:dharmax/pubsub#d101f87f79c7dccb85e1ef3869121857e4eb5642",
     "jsonrepair": "^3.14.1",
     "zod": "^4.4.3"
   },
@@ -70,7 +70,6 @@
     }
   },
   "devDependencies": {
-    "@dharmax/shell-proc-utils": "file:../shell-proc-utils",
     "@types/bun": "^1.4.2",
     "esbuild": "^0.28.0",
     "typescript": "^6.0.3"
