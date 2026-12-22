@@ -287,6 +287,7 @@ export class OllamaProvider implements ProviderAdapter {
             providerId: this.id,
             modelId,
             url: endpoint,
+            ...(config.local===true ? {redirect:'error' as const} : {}),
             body,
             signal,
             timeoutMs,
@@ -311,6 +312,7 @@ interface PostJsonOptions {
     modelId: string
     url: string
     headers?: Record<string, string>
+    redirect?: RequestRedirect
     body: Record<string, unknown>
     signal?: AbortSignal
     timeoutMs?: number
@@ -318,7 +320,7 @@ interface PostJsonOptions {
 }
 
 async function postJson(opts: PostJsonOptions): Promise<GenerationResult> {
-    const {providerId, modelId, url, headers, body, signal, timeoutMs, extract} = opts
+    const {providerId, modelId, url, headers, redirect, body, signal, timeoutMs, extract} = opts
     try {
         let effectiveSignal: AbortSignal | undefined
 
@@ -342,6 +344,7 @@ async function postJson(opts: PostJsonOptions): Promise<GenerationResult> {
                 ...headers,
             },
             body: JSON.stringify(body),
+            ...(redirect ? {redirect} : {}),
             ...(effectiveSignal ? {signal: effectiveSignal} : {}),
         })
 
