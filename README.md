@@ -345,6 +345,8 @@ const asker = new Asker({
 
 `LLMActor` is a lightweight, abstract execution wrapper for tool augmentation and function calling. It orchestrates a Think-Act-Observe cycle without heavy framework bloat.
 
+A typed Actor run validates the final result against its requested schema. An invalid final result may receive one correction within the existing step budget. The correction can reformat the observed result, but cannot execute or discover tools again; a repeated invalid result or attempted tool call terminates without a successful typed output. Prior observations and execution receipts remain available in the step history.
+
 ### 1. Defining Tools & Running an Autonomous Loop
 
 ```ts

@@ -1,3 +1,7 @@
+/**
+ * Responsibility: Orchestrate bounded Actor decisions, authorized tool calls, and typed final results.
+ * Scope: Runtime decisions, tool receipts, budgets and validation; hosts own capability authority.
+ */
 import type {ZodType} from 'zod'
 import {z} from 'zod'
 import type {Asker} from './asker.ts'
@@ -300,6 +304,7 @@ export class LLMActor {
             parameters: Record<string, unknown>,
             context?: unknown
         ) => Promise<ToolExecutionResult | ToolDefinition | undefined> | ToolExecutionResult | ToolDefinition | undefined,
+        finalOnly = false,
     ): Promise<ActorStepResult> {
         const stepNumber = history.length + 1
         const catalog = this.renderToolCatalog(tools)
@@ -369,6 +374,17 @@ export class LLMActor {
                 finalAnswer: typeof decision.finalAnswer === 'string' ? decision.finalAnswer : JSON.stringify(decision.finalAnswer) ?? '',
             }
             return {record, isDone: true}
+        }
+
+        // Schema repair reformats the existing result, not another authorization to act.
+        if (finalOnly) {
+            const message = 'A final-answer schema correction cannot invoke or discover tools. No tools were executed.'
+            return {
+                record: {step: stepNumber, thought: message, action: 'final_answer', toolCalls: [], toolResults: [], finalAnswer: ''},
+                isDone: true,
+                error: message,
+                issue: {kind: 'llm', message, step: stepNumber, retryable: false},
+            }
         }
 
         // Handle tool calls
@@ -618,6 +634,7 @@ export class LLMActor {
                 runLocalTools,
                 options.schema,
                 options.onMissingTool,
+                finalSchemaRepairs > 0,
             )
             // Successful mutations invalidate prior reads. Failed operations are
             // observations too when the host proves their effects were read-only.
@@ -705,7 +722,7 @@ export class LLMActor {
                         if (!finalSchemaRepairs && steps.length < max) {
                             finalSchemaRepairs++
                             issues.push({kind: 'llm', message: parsed.message, step: stepResult.record.step, retryable: true})
-                            effectiveGoal += `\n\n## Final-answer correction\nThe preceding finalAnswer failed the required output schema: ${parsed.message}\nThat answer was not accepted. Return a corrected finalAnswer string containing a JSON value matching the required schema. Do not repeat the invalid shape, and do not claim an action succeeded without evidence.`
+                            effectiveGoal += `\n\n## Final-answer correction\nThe preceding finalAnswer failed the required output schema: ${parsed.message}\nThat answer was not accepted. Return a corrected finalAnswer containing a JSON value matching the required schema. Do not invoke or discover tools on this correction; use the existing observations and receipts. Do not repeat the invalid shape, and do not claim an action succeeded without evidence.`
                             continue
                         }
                         issues.push({kind: 'llm', message: parsed.message, step: stepResult.record.step, retryable: false})

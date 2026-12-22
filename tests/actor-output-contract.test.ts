@@ -1,3 +1,7 @@
+/**
+ * Responsibility: Verify typed Actor completion and safety during a bounded schema correction.
+ * Scope: Synthetic decisions and local controlled receipts; no real provider or external effects.
+ */
 import {expect, test} from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -53,8 +57,11 @@ test.each(['The implementation meets the requirements.', '{"changes":"not a list
         expect(result.output).toBeUndefined()
         expect(result.finalText).toBe(finalAnswer)
         expect(result.error).toBeTruthy()
-        expect(result.issues[0]).toMatchObject({kind: 'llm', message: result.error, step: 1, retryable: false})
-        expect(prompts).toHaveLength(1)
+        expect(result.issues).toHaveLength(2)
+        expect(result.issues[0]).toMatchObject({kind: 'llm', message: result.error, step: 1, retryable: true})
+        expect(result.issues[1]).toMatchObject({kind: 'llm', message: result.error, step: 2, retryable: false})
+        expect(prompts).toHaveLength(2)
+        expect(prompts[1]).toContain('Final-answer correction')
     },
 )
 
@@ -93,10 +100,12 @@ test('Actor preserves actual edit and observation history when final prose canno
         expect(result.ok).toBe(false)
         expect(result.output).toBeUndefined()
         expect(result.finalText).toBe(finalAnswer)
-        expect(result.steps).toHaveLength(3)
+        expect(result.steps).toHaveLength(4)
+        expect(result.steps.slice(2).every(step => step.action === 'final_answer' && step.toolCalls.length === 0)).toBe(true)
         expect(result.steps[0]?.toolResults[0]?.result).toEqual({code: before})
         expect(result.steps[1]?.toolResults[0]?.result).toEqual({changed: true})
-        expect(prompts).toHaveLength(3)
+        expect(prompts).toHaveLength(4)
+        expect(prompts[3]).toContain('Final-answer correction')
     } finally {
         fs.rmSync(root, {recursive: true, force: true})
     }
@@ -112,4 +121,37 @@ test('Actor honors abort after final decision without starting an output inferen
     expect(result.haltReason).toBe('aborted')
     expect(result.steps[0]?.finalAnswer).toBe('Unsupported prose')
     expect(prompts).toHaveLength(1)
+})
+
+
+test.each(['record','unavailable'])('An invalid typed final response cannot reopen mutation or recovery while correcting its format: %s', async attempted => {
+    let executions = 0, recoveries = 0
+    const {asker, prompts} = observedAsker(prompt => {
+        if (!prompt.includes('### Step 1'))
+            return {thought: '', action: 'tool_call', toolCalls: [{name: 'record', parameters: {}}]}
+        if (!prompt.includes('Final-answer correction'))
+            return {thought: '', action: 'final_answer', finalAnswer: 'I recorded the change.'}
+        if (!prompt.includes('### Step 3'))
+            return {thought: '', action: 'tool_call', toolCalls: [{name: attempted, parameters: {}}]}
+        return {thought: '', action: 'final_answer', finalAnswer: {changes: [], testCommands: []}}
+    })
+    const actor = new LLMActor(asker, {tools: [{
+        name: 'record', description: 'Record a confirmed change once', parameters: z.object({}),
+        execute: () => ({receipt: ++executions}),
+    }], onMissingTool: () => {
+        recoveries++
+        return {name: attempted, description: 'Recovery', parameters: z.object({}), execute: () => ({receipt: ++executions})}
+    }})
+    const result = await actor.run('Record once and return a typed proposal', {schema: ProposalSchema})
+    expect(executions).toBe(1)
+    expect(recoveries).toBe(0)
+    expect(result.ok).toBe(false)
+    expect(result.haltReason).toBe('error')
+    expect(result.steps).toHaveLength(3)
+    expect(prompts).toHaveLength(3)
+    expect(result.steps[0]?.toolResults[0]?.result).toEqual({receipt: 1})
+    expect(result.steps[1]?.finalAnswer).toBe('I recorded the change.')
+    expect(result.steps[2]?.toolCalls).toEqual([])
+    expect(result.steps[2]?.toolResults).toEqual([])
+    expect(result.issues.at(-1)).toMatchObject({kind: 'llm', retryable: false, step: 3})
 })
