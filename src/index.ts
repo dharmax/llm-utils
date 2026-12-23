@@ -18,3 +18,5 @@ export * from './actor.ts'
 export * from './pipeline.ts'
 export * from './transition-targets.ts'
 export * from './system-one.ts'
+
+export * from './audio-transcription.ts'

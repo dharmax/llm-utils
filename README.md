@@ -8,6 +8,21 @@ Zero-Config Setup  →  1-Line Asks  →  Typed JSON (Zod)  →  Autonomous Acti
 
 ---
 
+
+## Audio transcription
+
+`transcribeAudio({bytes, mimeType}, {config, modelId, signal, timeoutMs})`
+returns a `GenerationResult` containing literal transcript text or a bounded
+failure. The caller explicitly selects a speech-capable model and configured
+provider; it does not route, retry, send URLs, or fall back to another model.
+Ollama accepts WAV via its [transcription endpoint](https://docs.ollama.com/api/audio-transcriptions);
+OpenAI-compatible Groq and OpenAI use a multipart file, while
+[OpenRouter](https://openrouter.ai/blog/tutorials/transcription-on-openrouter/)
+uses base64 JSON with zero-retention and no-data-collection preferences.
+The caller retains responsibility for consent, provider eligibility, cost,
+speech-model/format availability, and how untrusted transcripts are used.
+All uploads are limited to 8 MiB; redirects are refused.
+
 ## Highlights
 
 * **Pure Modern Bun**: Built natively for Bun. Direct execution from `.ts` TypeScript source via the `"bun"` export condition with zero bundle or compilation overhead.
