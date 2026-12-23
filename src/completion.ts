@@ -1,3 +1,7 @@
+/**
+ * Responsibility: Resolve a registered provider adapter and construct its generation request.
+ * Scope: Protocol dispatch; image capability and transport requirements, not model routing.
+ */
 import {
     AnthropicAdapter,
     GoogleAdapter,
@@ -6,6 +10,7 @@ import {
 } from './adapters.ts'
 import type {
     GenerateOptions,
+    ImageInput,
     GenerationResult,
     ModelTarget,
     ProviderAdapter,
@@ -13,7 +18,10 @@ import type {
     ResponseFormat,
 } from './types.ts'
 
+import {validateImages} from './image-input.ts'
+
 export interface CompletionOptions {
+    images?: readonly ImageInput[]
     system?: string
     temperature?: number
     maxTokens?: number
@@ -56,6 +64,11 @@ export class CompletionEngine {
         config: ProviderConfig,
         options: CompletionOptions = {},
     ): Promise<GenerationResult> {
+        let images:readonly ImageInput[]
+        try {images=validateImages(options.images)}
+        catch(error){return {ok:false,text:'',model,failure:{kind:'configuration',code:'image_input',message:(error as Error).message,fatal:false,retryable:false}}}
+        if(images.length&&(config.id!==model.providerId||typeof model.modelId!=='string'||!model.modelId.trim()||config.enabled===false||config.available===false))
+            return {ok:false,text:'',model,failure:{kind:'configuration',code:'image_route',message:'The selected image provider/model is not eligible.',fatal:false,retryable:false}}
         let adapter = this.adapters.get(model.providerId)
         if (!adapter && config.baseUrl) {
             // Universal fallback: OpenAI wire protocol is the industry standard for custom endpoints
@@ -76,10 +89,12 @@ export class CompletionEngine {
             }
         }
 
+        if(images.length&&adapter.supportsImages!==true)return {ok:false,text:'',model,failure:{kind:'unsupported',message:'This adapter does not declare image input support.',fatal:false,retryable:false}}
         const generateOptions: GenerateOptions = {
             modelId: model.modelId,
             prompt,
-            config,
+            ...(images.length?{images}:{}),
+            config:images.length?{...config,redirect:'error'}:config,
             system: options.system,
             temperature: options.temperature,
             maxTokens: options.maxTokens,

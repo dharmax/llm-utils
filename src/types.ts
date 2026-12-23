@@ -115,9 +115,16 @@ export interface ModelInfo {
     supportedParameters?: string[]
 }
 
+/** Exact original bytes; callers select authorized images, not URLs. */
+export interface ImageInput {
+    readonly mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
+    readonly bytes: Uint8Array
+}
+
 export interface GenerateOptions {
     modelId: string
     prompt: string
+    images?: readonly ImageInput[]
     system?: string
     config: ProviderConfig
     format?: ResponseFormat
@@ -131,6 +138,8 @@ export interface GenerateOptions {
 
 export interface ProviderAdapter {
     readonly id: ProviderId
+    /** Opt-in: custom adapters must deliberately handle images and honor the supplied redirect refusal. */
+    readonly supportsImages?: true
     generate(options: GenerateOptions): Promise<GenerationResult>
 }
 
@@ -157,6 +166,8 @@ export interface TokenBudget {
 }
 
 export interface AskOptions<T = unknown> {
+    /** Bounded original image bytes. Uses an explicit model or explicitly configured default, without advice or fallback. */
+    images?: readonly ImageInput[]
     model?: string | ModelTarget
     task?: string
     /** Context for situated model selection; separate from retrieval context. */

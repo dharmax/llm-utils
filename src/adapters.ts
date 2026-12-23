@@ -2,6 +2,7 @@
  * Responsibility: Translate neutral generation requests to built-in provider protocols.
  * Scope: HTTP provider inference; routing, policy and session lifecycle belong to the caller.
  */
+import {imageData,imageDataUrl,validateImages} from './image-input.ts'
 import type {
     GenerateOptions,
     GenerationResult,
@@ -11,7 +12,16 @@ import type {
     Usage,
 } from './types.ts'
 
+function withImages(options:GenerateOptions):GenerateOptions {
+    const images=validateImages(options.images)
+    return images.length?{...options,images,config:{...options.config,redirect:'error'}}:options
+}
+function imageFailure(options:GenerateOptions,error:unknown):GenerationResult {
+    return {ok:false,text:'',model:{providerId:options.config.id,modelId:options.modelId},
+        failure:{kind:'configuration',code:'image_input',message:(error as Error).message,fatal:false,retryable:false}}
+}
 export class OpenAIAdapter implements ProviderAdapter {
+    readonly supportsImages=true
     readonly id: string
 
     constructor(id = 'openai') {
@@ -19,6 +29,7 @@ export class OpenAIAdapter implements ProviderAdapter {
     }
 
     async generate(options: GenerateOptions): Promise<GenerationResult> {
+        try{options=withImages(options)}catch(error){return imageFailure(options,error)}
         const {config, modelId} = options
         if (!config.apiKey && !config.baseUrl)
             return missingApiKey(this.id, modelId)
@@ -59,7 +70,10 @@ export class OpenAIAdapter implements ProviderAdapter {
                 model: modelId,
                 input: [
                     ...(system ? [{role: 'system', content: system}] : []),
-                    {role: 'user', content: effectivePrompt},
+                    {role: 'user', content: options.images?.length?[
+                        {type:'input_text',text:effectivePrompt},
+                        ...options.images.map(image=>({type:'input_image',image_url:imageDataUrl(image)}))
+                    ]:effectivePrompt},
                 ],
                 store: false,
                 max_output_tokens: maxTokens ?? 4096,
@@ -101,7 +115,10 @@ export class OpenAIAdapter implements ProviderAdapter {
         }
         const messages = [
             ...(system ? [{role: 'system', content: system}] : []),
-            {role: 'user', content: effectivePrompt},
+            {role: 'user', content: options.images?.length?[
+                {type:'text',text:effectivePrompt},
+                ...options.images.map(image=>({type:'image_url',image_url:{url:imageDataUrl(image)}}))
+            ]:effectivePrompt},
         ]
 
         const headers: Record<string, string> = {}
@@ -140,9 +157,11 @@ export class OpenAIAdapter implements ProviderAdapter {
 }
 
 export class AnthropicAdapter implements ProviderAdapter {
+    readonly supportsImages=true
     readonly id = 'anthropic'
 
     async generate(options: GenerateOptions): Promise<GenerationResult> {
+        try{options=withImages(options)}catch(error){return imageFailure(options,error)}
         const {modelId, prompt, system, config, format, signal, timeoutMs, temperature, maxTokens, providerOptions} = options
         if (!config.apiKey)
             return missingApiKey(this.id, modelId)
@@ -174,7 +193,10 @@ export class AnthropicAdapter implements ProviderAdapter {
                 ...(config.providerOptions ?? {}),
                 ...(providerOptions ?? {}),
                 model: modelId,
-                messages: [{role: 'user', content: prompt}],
+                messages: [{role: 'user', content: options.images?.length?[
+                    {type:'text',text:prompt},
+                    ...options.images.map(image=>({type:'image',source:{type:'base64',media_type:image.mimeType,data:imageData(image)}}))
+                ]:prompt}],
                 system: effectiveSystem || undefined,
                 max_tokens: maxTokens ?? 4096,
                 temperature: temperature ?? 0.1,
@@ -202,9 +224,11 @@ export class AnthropicAdapter implements ProviderAdapter {
 }
 
 export class GoogleAdapter implements ProviderAdapter {
+    readonly supportsImages=true
     readonly id = 'google'
 
     async generate(options: GenerateOptions): Promise<GenerationResult> {
+        try{options=withImages(options)}catch(error){return imageFailure(options,error)}
         const {modelId, prompt, system, config, format, signal, timeoutMs, temperature, maxTokens, providerOptions} = options
         if (!config.apiKey)
             return missingApiKey(this.id, modelId)
@@ -221,7 +245,7 @@ export class GoogleAdapter implements ProviderAdapter {
             url: `${baseUrl}/models/${cleanModel}:generateContent?key=${config.apiKey}`,
             redirect: config.redirect,
             body: {
-                contents: [{role: 'user', parts: [{text: prompt}]}],
+                contents: [{role: 'user', parts: [{text: prompt},...(options.images??[]).map(image=>({inlineData:{mimeType:image.mimeType,data:imageData(image)}}))]}],
                 generationConfig: {
                     ...(config.providerOptions ?? {}),
                     ...(providerOptions ?? {}),
@@ -249,13 +273,39 @@ export class GoogleAdapter implements ProviderAdapter {
 }
 
 export class OllamaProvider implements ProviderAdapter {
+    readonly supportsImages=true
     readonly id = 'ollama'
 
     async generate(options: GenerateOptions): Promise<GenerationResult> {
+        try{options=withImages(options)}catch(error){return imageFailure(options,error)}
         const {modelId, prompt, system, config, format, signal, timeoutMs, temperature, maxTokens, contextWindow, providerOptions} = options
         const host = config.host ?? config.baseUrl ?? 'http://127.0.0.1:11434'
         const baseUrl = (host.startsWith('http') ? host : `http://${host}`).replace(/\/+$/, '')
 
+        let inferenceTimeout=timeoutMs
+        if(options.images?.length){
+            // Verify the actual selected Ollama model before sending any document bytes.
+            const started=performance.now()
+            const budget=timeoutMs!==undefined&&Number.isFinite(timeoutMs)&&timeoutMs>0?timeoutMs:undefined
+            try{
+                const timeout=AbortSignal.timeout(Math.max(1,Math.floor(Math.min(budget??15_000,15_000))))
+                const reply=await fetch(baseUrl+'/api/show',{method:'POST',redirect:'error',
+                    headers:{'Content-Type':'application/json'},body:JSON.stringify({model:modelId}),
+                    signal:signal?AbortSignal.any([signal,timeout]):timeout})
+                const metadata=reply.ok?await reply.json() as {capabilities?:unknown}:null
+                if(!Array.isArray(metadata?.capabilities)||!metadata.capabilities.includes('vision'))
+                    return {ok:false,text:'',model:{providerId:this.id,modelId},failure:{kind:'unsupported',
+                        code:'vision_unavailable',message:'The selected Ollama model does not advertise vision support.',fatal:false,retryable:false}}
+            }catch(error){
+                const timedOut=signal?.aborted||(error instanceof DOMException&&(error.name==='AbortError'||error.name==='TimeoutError'))
+                return {ok:false,text:'',model:{providerId:this.id,modelId},failure:{kind:timedOut?'timeout':'configuration',
+                    code:'vision_probe',message:timedOut?'Vision capability check timed out or was canceled.':'Could not verify vision support for the selected Ollama model.',fatal:false,retryable:false}}
+            }
+            if(budget!==undefined)inferenceTimeout=Math.floor(budget-(performance.now()-started))
+            if(signal?.aborted||(inferenceTimeout!==undefined&&budget!==undefined&&inferenceTimeout<=0))
+                return {ok:false,text:'',model:{providerId:this.id,modelId},failure:{kind:'timeout',
+                    code:'vision_probe',message:'Vision capability check consumed the request deadline or was canceled.',fatal:false,retryable:false}}
+        }
         const isJson = isJsonFormat(format)
         const schema = format && typeof format === 'object' && format.type === 'json_schema' ? format.schema : undefined
 
@@ -276,7 +326,7 @@ export class OllamaProvider implements ProviderAdapter {
                 model: modelId,
                 messages: [
                     ...(system ? [{role: 'system', content: system}] : []),
-                    {role: 'user', content: prompt},
+                    {role: 'user', content: prompt,...(options.images?.length?{images:options.images.map(imageData)}:{})},
                 ],
                 stream: false,
                 ...(schema ? {format: schema} : isJson ? {format: 'json'} : {}),
@@ -285,6 +335,7 @@ export class OllamaProvider implements ProviderAdapter {
             : {
                 model: modelId,
                 prompt,
+                ...(options.images?.length?{images:options.images.map(imageData)}:{}),
                 system,
                 stream: false,
                 ...(schema ? {format: schema} : isJson ? {format: 'json'} : {}),
@@ -298,7 +349,7 @@ export class OllamaProvider implements ProviderAdapter {
             redirect: config.local === true ? 'error' : config.redirect,
             body,
             signal,
-            timeoutMs,
+            timeoutMs:inferenceTimeout,
             extract: data => {
                 const msg = (data as {message?: {content?: string}})?.message
                 const text = msg?.content ?? (data as {response?: string})?.response ?? ''

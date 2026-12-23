@@ -316,6 +316,10 @@ const asker = new Asker({
 const res = await asker.ask('Hello from local server', { model: 'lmstudio/local-model' })
 ```
 
+### Document images
+
+Supply `images: [{mimeType: 'image/png', bytes}]` to `Asker.ask`, `Asker.json` or the template equivalents; `bytes` is the original `Uint8Array`, not a URL or file identifier. PNG, JPEG and WebP signatures are checked, with at most four images and 8 MiB of original bytes total. The caller must select a vision-capable model (explicit `model` or explicitly configured `defaultModel` / `routes.default`) and eligible provider. Image requests snapshot the chosen transport and bytes before asynchronous work, never invoke task/advice selection or provider fallback, and built-in adapters refuse HTTP redirects. Ollama checks the selected model's advertised `vision` capability before sending image bytes; other adapters implement their respective image wire protocols, so the caller must select a provider/model known to support images. A custom adapter must opt in with `supportsImages: true` and honor the supplied redirect policy. The byte limit is not a decoder or guarantee that an image or model can be interpreted successfully.
+
 ### 5. Multi-Tier Task Routing
 
 Target high-level task aliases rather than hardcoding model names:

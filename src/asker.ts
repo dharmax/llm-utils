@@ -3,6 +3,7 @@
  * Scope: Caller-configured provider policy; protocol transport belongs to CompletionEngine and adapters.
  */
 import {createHash} from 'node:crypto'
+import {validateImages,encodedImageSize} from './image-input.ts'
 import type {ZodType} from 'zod'
 import {CompletionEngine} from './completion.ts'
 import {type ContextRequest, type ContextResolver, resolveContext} from './context.ts'
@@ -19,6 +20,7 @@ import {
 import type {
     AskOptions,
     GenerationResult,
+    ImageInput,
     ModelTarget,
     ProviderConfig,
     ProviderId,
@@ -52,6 +54,15 @@ export interface AskerOptions {
     systemOne?: SystemOne
 }
 
+type PreparedImages =
+    | {ok:true;images:readonly ImageInput[];target?:ModelTarget;config?:ProviderConfig}
+    | {ok:false;result:GenerationResult<never>}
+
+function imageRejection(code:string,message:string,model?:ModelTarget):PreparedImages {
+    return {ok:false,result:{ok:false,text:'',model:model??{providerId:'unknown',modelId:'unknown'},
+        failure:{kind:'configuration',code,message,fatal:false,retryable:false}}}
+}
+
 export class Asker {
     private readonly providers = new Map<ProviderId, ProviderConfig>()
     private readonly completion: CompletionEngine
@@ -62,6 +73,7 @@ export class Asker {
     private readonly preferLocal: boolean
     private readonly metricsSink?: MetricsSink
     private readonly systemOne?: SystemOne
+    private readonly imageDefault?: ModelTarget
     private previousLocalModel?: string
 
     constructor(options: AskerOptions = {}) {
@@ -72,6 +84,8 @@ export class Asker {
         this.preferLocal = Boolean(options.preferLocal)
         this.metricsSink = options.metricsSink
         this.systemOne = options.systemOne
+        const imageDefault=options.defaultModel??options.routes?.default
+        if(imageDefault)this.imageDefault={...parseModelTarget(imageDefault)}
 
         // Configure router
         this.router = options.router ?? new ModelRouter({
@@ -153,25 +167,46 @@ export class Asker {
         return this.router
     }
 
+    /** Capture the exact image input and chosen transport before any asynchronous caller or routing work. */
+    private prepareImages<T>(options:AskOptions<T>):PreparedImages {
+        let images:readonly ImageInput[]
+        try{images=validateImages(options.images)}
+        catch(error){return imageRejection('image_input',(error as Error).message)}
+        if(!images.length)return {ok:true,images}
+        const requested=options.model?parseModelTarget(options.model):this.imageDefault
+        if(typeof requested?.providerId!=='string'||!requested.providerId.trim()||typeof requested.modelId!=='string'||!requested.modelId.trim())
+            return imageRejection('image_route','Image input requires an explicit model or explicitly configured default.')
+        const target={...requested}
+        const config=options.providerConfig??this.providers.get(target.providerId)
+        if(!config||config.id!==target.providerId||config.enabled===false||config.available===false||
+            (options.allowedProviders&&!options.allowedProviders.includes(target.providerId)))
+            return imageRejection('image_route','The selected image provider/model is not eligible.',target)
+        return {ok:true,images,target,config:{...config,redirect:'error'}}
+    }
+
     /**
-     * Executes a direct prompt with automatic model routing and optional typed Zod schema validation.
+     * Executes a direct prompt with automatic text model routing and optional typed Zod schema validation.
+     * Image input uses only the explicitly selected model or configured default.
      */
     async ask<T = unknown>(
         prompt: string,
         options: AskOptions<T> = {},
     ): Promise<GenerationResult<T>> {
+        const prepared=this.prepareImages(options)
+        if(!prepared.ok)return prepared.result
+        const {images}=prepared
         const current = Object.fromEntries(this.providers)
-        if (!options.model && this.router.needsLocalAdviceCheck(options.task) && current.ollama && current.ollama.enabled !== false && current.ollama.available !== false) {
+        if (!images.length && !options.model && this.router.needsLocalAdviceCheck(options.task) && current.ollama && current.ollama.enabled !== false && current.ollama.available !== false) {
             const probe = await ProviderDiscovery.probeOllama(current.ollama.host, {redirect: current.ollama.redirect})
             current.ollama = {...current.ollama, available: probe.installed, models: probe.models}
         }
-        const allowFallback = !options.model && !options.providerConfig
+        const allowFallback = !images.length && !options.model && !options.providerConfig
         const failedProviders = new Set<string>()
         const eligibleProviders = () => Object.entries(current).filter(([id, config]) =>
             config.available !== false && config.enabled !== false && (!options.allowedProviders || options.allowedProviders.includes(id)) && (!allowFallback || (!this.circuit.failure(id) && !failedProviders.has(id))),
         ).map(([id]) => id)
         const available = eligibleProviders()
-        const selected = this.systemOne && !options.model && !options.providerConfig && options.task
+        const selected = !images.length && this.systemOne && !options.model && !options.providerConfig && options.task
             ? await this.router.select(options.task, options.routingContext?.query ?? prompt,
                 this.systemOne, available, current, {
                     ...options.routingContext, previousLocalModel: this.previousLocalModel,
@@ -179,13 +214,13 @@ export class Asker {
                     metrics: options.metrics, metricsSink: options.metricsSink ?? this.metricsSink,
                 })
             : undefined
-        let target = selected ?? this.router.resolve(
+        let target = prepared.target ?? selected ?? this.router.resolve(
             options.model ? parseModelTarget(options.model) : options.task,
             available,
             options.preferLocal ?? this.preferLocal,
             current,
         )
-        let config = options.providerConfig
+        let config = prepared.config ?? options.providerConfig
             ?? this.providers.get(target.providerId)
             ?? {id: target.providerId}
         if ((options.allowedProviders && !options.allowedProviders.includes(target.providerId)) ||
@@ -210,7 +245,7 @@ export class Asker {
             const contextWindow = options.contextWindow ?? config.contextWindow
             const timeoutMs = options.timeoutMs ?? config.timeoutMs ?? (config.local ? 180_000 : 60_000)
             const serializedInput = callPrompt + (options.system ?? '') + (format ? JSON.stringify(format) : '')
-            const inputBytes = new TextEncoder().encode(serializedInput).length
+            const inputBytes = new TextEncoder().encode(serializedInput).length + encodedImageSize(images)
             if (options.maxInputBytes !== undefined && (!Number.isSafeInteger(options.maxInputBytes) || options.maxInputBytes <= 0)) return {
                 ok: false,
                 text: '',
@@ -298,6 +333,7 @@ export class Asker {
                 config,
                 {
                     system: options.system,
+                    ...(images.length?{images}:{}),
                     temperature,
                     maxTokens,
                     contextWindow,
@@ -453,6 +489,10 @@ export class Asker {
         data: Record<string, unknown> = {},
         options: AskOptions<T> & {contextResolver?: ContextResolver} = {},
     ): Promise<GenerationResult<T>> {
+        const prepared=this.prepareImages(options)
+        if(!prepared.ok)return prepared.result
+        if(prepared.target)
+            options={...options,images:prepared.images,model:prepared.target,providerConfig:prepared.config}
         const {content, manifest} = await this.promptEngine.load(templateName)
         const variables = {...data}
 
