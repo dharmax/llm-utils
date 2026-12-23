@@ -453,32 +453,24 @@ test('LlmMetrics aggregates totals, groupings, and pubsub events', () => {
 })
 
 test('ProviderDiscovery auto-detects and normalizes ollama host', async () => {
-    const originalFetch = globalThis.fetch
-    globalThis.fetch = (async () => ({
-        ok: true,
-        async json() {
-            return {
-                models: [
-                    {name: 'phi4', size: 2 * 1024 ** 3},
-                ],
-            }
-        },
-    })) as any
-
+    let calls=0
+    const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(req){
+        expect(new URL(req.url).pathname).toBe('/api/tags')
+        calls++
+        return Response.json({models:[{name:'phi4',size:2*1024**3}]})
+    }})
     try {
-        const state = await ProviderDiscovery.discover({
-            ollamaHost: '127.0.0.1:11434',
-            customProviders: {
-                custom: {id: 'custom', available: true},
-            },
-        })
-
-        expect(state.ollama.host).toBe('http://127.0.0.1:11434')
+        const options={ollamaHost:'127.0.0.1:'+server.port,
+            customProviders:{custom:{id:'custom',available:true}}}
+        expect(ProviderDiscovery.configured(options).ollama.available).toBe(false)
+        expect(calls).toBe(0)
+        const state=await ProviderDiscovery.discover(options)
+        expect(state.ollama.host).toBe(server.url.origin)
         expect(state.ollama.available).toBe(true)
+        expect(state.ollama.models?.[0]?.id).toBe('phi4')
         expect(state.custom?.available).toBe(true)
-    } finally {
-        globalThis.fetch = originalFetch
-    }
+        expect(calls).toBe(1)
+    } finally {server.stop(true)}
 })
 
 test('ModelRouter honors configured defaults and explicit task routes over local preference', () => {

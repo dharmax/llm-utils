@@ -113,6 +113,11 @@ export interface ModelInfo {
     outputPer1M?: number
     cachedInputPer1M?: number
     supportedParameters?: string[]
+    /** Provider-advertised modalities/capabilities and request paths; absence means unknown. */
+    inputModalities?: string[]
+    outputModalities?: string[]
+    capabilities?: string[]
+    supportedEndpoints?: string[]
 }
 
 /** Exact original bytes; callers select authorized images, not URLs. */

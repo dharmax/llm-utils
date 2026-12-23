@@ -82,15 +82,18 @@ test('explicit metadata verification also refuses redirection of synthetic provi
     const gateway=Bun.serve({hostname:'127.0.0.1',port:0,fetch(){
         return Response.redirect(target.url,307)
     }})
-    const discover=(redirect?:ProviderConfig['redirect'])=>ProviderDiscovery.discoverEnvironment({
-        providers:{anthropic:{id:'anthropic',apiKey:'fictional-key',baseUrl:gateway.url.origin,redirect}},
+    const discover=(baseUrl:string,redirect?:ProviderConfig['redirect'])=>ProviderDiscovery.discoverEnvironment({
+        providers:{anthropic:{id:'anthropic',apiKey:'fictional-key',baseUrl,redirect}},
         hardware:async()=>({platform:'fixture',architecture:'fixture',ramBytes:1,cpu:'fixture',logicalCpus:1,gpus:[]}),
         timeoutMs:3000
     })
     try{
-        expect((await discover('error')).providers[0]?.verification).toBe('unverified')
+        expect((await discover(gateway.url.origin,'error')).providers[0]?.verification).toBe('unverified')
         expect(reached).toBe(0)
-        expect((await discover()).providers[0]?.verification).toBe('verified')
+        // Authenticated metadata now fails closed by default; inference's legacy default is unchanged.
+        expect((await discover(gateway.url.origin)).providers[0]?.verification).toBe('unverified')
+        expect(reached).toBe(0)
+        expect((await discover(target.url.origin)).providers[0]?.verification).toBe('verified')
         expect(reached).toBe(1)
     }finally{gateway.stop(true);target.stop(true)}
 },10000)

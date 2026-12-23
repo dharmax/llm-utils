@@ -120,3 +120,7 @@ Do not build OpenTelemetry compatibility, dashboards, experiment management, pri
 4. No prompt/source content is recorded by default.
 5. Metrics must not materially slow the measured operation.
 6. Failure to record metrics must never fail the underlying AI operation.
+
+## 10. Evaluate phase latency separately when selecting models
+
+End-to-end latency and token counts do not identify loading, prompt evaluation or decoding time unless the provider reports those phases. A reported successful warm Gemma4 run illustrates why: load approximately 2.8 ms, uncached 60-token prefill 26.18 s (2.29 tokens/s), then 620 output tokens in 32.28 s (19.2 tokens/s). This is one observed run supplied by the developer, not a general benchmark. A near-zero warm load does not imply a fast prompt. Compare like workloads, cold/warm and cached/uncached inputs, time to first output, thinking/output length and actual successful-task quality. `/api/ps` residency is separate optional evidence (Radar issue #10), not a mandatory inference or discovery operation.

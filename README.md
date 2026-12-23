@@ -55,6 +55,8 @@ bun add @dharmax/llm-utils zod
 | `OPENAI_API_KEY` | OpenAI (`gpt-4o`, `o3-mini`, etc.) | None (disabled if unset) |
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Google Gemini (`gemini-2.0-flash`, `gemini-2.5-pro`, etc.) | None (disabled if unset) |
 | `ANTHROPIC_API_KEY` | Anthropic Claude (`claude-3-7-sonnet`, etc.) | None (disabled if unset) |
+| `OPENROUTER_API_KEY` / `OPENROUTER_BASE_URL` | OpenRouter model-catalogue candidate | `https://openrouter.ai/api/v1`; explicit inference opt-in required |
+| `GROQ_API_KEY` / `GROQ_BASE_URL` | Groq model-catalogue candidate | `https://api.groq.com/openai/v1`; explicit inference opt-in required |
 | `OLLAMA_HOST` / `LOCAL_LLM_URL` | Local Ollama / Local LLM Base URL | `http://127.0.0.1:11434` |
 
 ---
@@ -165,10 +167,12 @@ Unlike `discover()`, its result contains no credentials or raw provider options.
 Built-in remote checks authenticate model-list requests where supported; listing
 does not prove successful inference, billing access, or that a chat subscription
 grants API access. Custom providers can supply `verifyProvider(config)`.
+`ProviderDiscovery.configured(options?)` reads provider configuration without any network calls; `discover()` additionally probes local Ollama tags. Environment detection recognizes configured OpenRouter and Groq gateways without enabling their inference from credentials alone. Explicitly select an eligible provider/model and opt in with `available: true` on the chosen gateway configuration; their Chat Completions-compatible protocol uses the existing adapter. The Radar can inspect the public OpenRouter catalogue even when no OpenRouter credentials are configured, and reads it without credentials, account-filtered OpenRouter lists with a configured key, and authenticated Groq model lists. The optional `catalogue` field distinguishes public, account and installed evidence; `verification` still refers only to metadata access and never proves successful inference or billing. Authenticated built-in metadata requests and public OpenRouter catalogue reads refuse redirects; the separate inference redirect option is unchanged. OpenRouter model facts include published input/output modalities, supported request paths/parameters, context, completion limits and token prices. Groq model-list limits are retained without inventing modality or pricing data. Ollama optionally enriches observed installed models with advertised capabilities and modalities. Bounded metadata responses and incomplete lists do not pretend to be exhaustive.
+
 Unknown or partial model lists remain unknown. Hardware evidence describes the
 process host (RAM/CPU, optional NVIDIA or Linux DRM VRAM); remote Ollama hardware
 must be supplied through `options.hardware` if relevant. Research quality and
-current evidence depend on the caller's authority.
+current evidence depend on the caller's authority. Radar asks for a workload portfolio rather than one universally best model. Workload descriptions can include `inputModalities`, `outputModalities`, `requiresStructuredOutput`, `thinking`, `maxLatencyMs` and `maxCostPerTaskUsd`; recommendations distinguish observed facts from researched estimates. Loading, uncached prefill, cached prompt reuse and output generation are different latency costs; measure representative tasks, not only warm-model load or advertised generation speed.
 
 ## Core Execution: `Asker`
 
