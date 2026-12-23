@@ -313,9 +313,11 @@ export class OllamaProvider implements ProviderAdapter {
         const isChatEndpoint = true
         const endpoint = isChatEndpoint ? `${baseUrl}/api/chat` : `${baseUrl}/api/generate`
 
+        // Ollama's thinking control belongs to the request body, not sampling options.
+        const {think,...samplingOptions}={...(config.providerOptions??{}),...(providerOptions??{})}
+        const thinking=think===null||typeof think==='boolean'||typeof think==='string'?{think}:{}
         const ollamaOptions = {
-            ...(config.providerOptions ?? {}),
-            ...(providerOptions ?? {}),
+            ...samplingOptions,
             temperature: temperature ?? 0.1,
             num_predict: maxTokens ?? 2048,
             ...((contextWindow ?? config.contextWindow) !== undefined ? {num_ctx: contextWindow ?? config.contextWindow} : {}),
@@ -329,6 +331,7 @@ export class OllamaProvider implements ProviderAdapter {
                     {role: 'user', content: prompt,...(options.images?.length?{images:options.images.map(imageData)}:{})},
                 ],
                 stream: false,
+                ...thinking,
                 ...(schema ? {format: schema} : isJson ? {format: 'json'} : {}),
                 options: ollamaOptions,
             }
@@ -338,6 +341,7 @@ export class OllamaProvider implements ProviderAdapter {
                 ...(options.images?.length?{images:options.images.map(imageData)}:{}),
                 system,
                 stream: false,
+                ...thinking,
                 ...(schema ? {format: schema} : isJson ? {format: 'json'} : {}),
                 options: ollamaOptions,
             }
