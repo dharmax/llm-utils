@@ -1,3 +1,7 @@
+/**
+ * Responsibility: Orchestrate neutral model selection, inference, budgets and structured answers.
+ * Scope: Caller-configured provider policy; protocol transport belongs to CompletionEngine and adapters.
+ */
 import {createHash} from 'node:crypto'
 import type {ZodType} from 'zod'
 import {CompletionEngine} from './completion.ts'
@@ -158,7 +162,7 @@ export class Asker {
     ): Promise<GenerationResult<T>> {
         const current = Object.fromEntries(this.providers)
         if (!options.model && this.router.needsLocalAdviceCheck(options.task) && current.ollama && current.ollama.enabled !== false && current.ollama.available !== false) {
-            const probe = await ProviderDiscovery.probeOllama(current.ollama.host)
+            const probe = await ProviderDiscovery.probeOllama(current.ollama.host, {redirect: current.ollama.redirect})
             current.ollama = {...current.ollama, available: probe.installed, models: probe.models}
         }
         const allowFallback = !options.model && !options.providerConfig

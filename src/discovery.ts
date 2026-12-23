@@ -1,3 +1,7 @@
+/**
+ * Responsibility: Discover configured providers, model availability and hardware facts.
+ * Scope: Bounded metadata probes and sanitized facts; never execute a generation request.
+ */
 import type {ModelInfo, ProviderConfig} from './types.ts'
 import {arch, cpus, platform, totalmem} from 'node:os'
 import {execFile} from 'node:child_process'
@@ -103,7 +107,7 @@ export class ProviderDiscovery {
     /**
      * Probes an Ollama instance to check for availability and installed models.
      */
-    static async probeOllama(host = 'http://127.0.0.1:11434', options: {enrich?: boolean; timeoutMs?: number} = {}): Promise<{
+    static async probeOllama(host = 'http://127.0.0.1:11434', options: {enrich?: boolean; timeoutMs?: number; redirect?: ProviderConfig['redirect']} = {}): Promise<{
         installed: boolean
         models: ModelInfo[]
         host: string
@@ -113,7 +117,7 @@ export class ProviderDiscovery {
             : `http://${host}`
 
         try {
-            const res = await fetch(`${url.replace(/\/$/, '')}/api/tags`, {signal: AbortSignal.timeout(options.timeoutMs ?? 3000)})
+            const res = await fetch(`${url.replace(/\/$/, '')}/api/tags`, {redirect: options.redirect, signal: AbortSignal.timeout(options.timeoutMs ?? 3000)})
             if (!res.ok)
                 return {installed: false, models: [], host: url}
 
@@ -134,7 +138,7 @@ export class ProviderDiscovery {
                 // Bounded sequential metadata requests, never a pull or generation call.
                 for (const model of models) {
                     try {
-                        const show = await fetch(`${url.replace(/\/$/, '')}/api/show`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({model: model.id}), signal: AbortSignal.timeout(options.timeoutMs ?? 3000)})
+                        const show = await fetch(`${url.replace(/\/$/, '')}/api/show`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({model: model.id}), redirect: options.redirect, signal: AbortSignal.timeout(options.timeoutMs ?? 3000)})
                         if (!show.ok) continue
                         const metadata = await show.json() as {details?: Record<string, unknown>; model_info?: Record<string, unknown>}
                         const details = metadata.details ?? {}
@@ -167,7 +171,7 @@ export class ProviderDiscovery {
                 ...(config.models ? {models: config.models.map(modelFacts)} : {})}
             if (config.enabled === false) summary.available = false
             else if (id === 'ollama') {
-                const probe = await this.probeOllama(config.host ?? options.ollamaHost, {enrich: true, timeoutMs: options.timeoutMs})
+                const probe = await this.probeOllama(config.host ?? options.ollamaHost, {enrich: true, timeoutMs: options.timeoutMs, redirect: config.redirect})
                 summary.verification = probe.installed ? 'verified' : 'unverified'
                 summary.available = probe.installed
                 summary.models = probe.models
@@ -201,7 +205,7 @@ export class ProviderDiscovery {
             url = `${(config.baseUrl ?? 'https://api.anthropic.com').replace(/\/$/, '')}/v1/models`
             headers = {'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01'}
         } else return {verification: 'unverified'}
-        const res = await fetch(url, {headers, signal: AbortSignal.timeout(timeoutMs)})
+        const res = await fetch(url, {headers, redirect: config.redirect, signal: AbortSignal.timeout(timeoutMs)})
         if (res.status === 401 || res.status === 403) return {verification: 'rejected'}
         if (!res.ok) return {verification: 'unverified'}
         const data = await res.json() as {data?: Array<{id?: string; context_length?: number;

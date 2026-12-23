@@ -1,3 +1,7 @@
+/**
+ * Responsibility: Declare shared public LLM configuration and result contracts.
+ * Scope: Provider-neutral types; transport implementation belongs to adapters.
+ */
 import type {ZodType} from 'zod'
 import type {ContextRequest, ContextResolver} from './context.ts'
 import type {MetricsContext, MetricsSink} from './metrics.ts'
@@ -75,6 +79,8 @@ export interface ProviderConfig {
     available?: boolean
     models?: ModelInfo[]
     local?: boolean
+    /** Refuse HTTP redirects at built-in provider boundaries. Omit to preserve normal transport behavior. */
+    redirect?: 'error'
     /** Optional caller-supplied prices. Missing prices remain unknown. */
     pricing?: import('./metrics.ts').UsagePricing
     /** Caller-declared facts, never inferred from credentials. */

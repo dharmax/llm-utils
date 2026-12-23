@@ -245,6 +245,8 @@ Direct OpenAI uses the Responses API. Custom OpenAI-compatible endpoints use Cha
 
 Do not put credentials or prompt/source content in `providerOptions`; it is intended only for model/runtime parameters.
 
+For an explicitly trusted provider origin, set `redirect: 'error'` on its `ProviderConfig` (alongside `baseUrl` and `apiKey`, not inside `providerOptions`). Built-in inference adapters and explicit provider metadata probes then refuse HTTP redirects rather than forwarding a request body or credentials to the redirect target. Omitting the option preserves existing redirect behavior; explicitly local Ollama inference always refuses redirects. This is an HTTP transport boundary, not a routing policy: callers still need to select an eligible provider and avoid unapproved fallbacks.
+
 ### 2. Typed Structured JSON (`asker.json()`)
 
 `asker.json()` combines three safety nets:

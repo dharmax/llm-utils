@@ -1,3 +1,7 @@
+/**
+ * Responsibility: Translate neutral generation requests to built-in provider protocols.
+ * Scope: HTTP provider inference; routing, policy and session lifecycle belong to the caller.
+ */
 import type {
     GenerateOptions,
     GenerationResult,
@@ -47,6 +51,7 @@ export class OpenAIAdapter implements ProviderAdapter {
             providerId: this.id,
             modelId,
             url: `${baseUrl}/responses`,
+            redirect: config.redirect,
             headers,
             body: {
                 ...(config.providerOptions ?? {}),
@@ -107,6 +112,7 @@ export class OpenAIAdapter implements ProviderAdapter {
             providerId: this.id,
             modelId,
             url: `${baseUrl}/chat/completions`,
+            redirect: config.redirect,
             headers,
             body: {
                 ...(config.providerOptions ?? {}),
@@ -159,6 +165,7 @@ export class AnthropicAdapter implements ProviderAdapter {
             providerId: this.id,
             modelId,
             url: `${baseUrl}/messages`,
+            redirect: config.redirect,
             headers: {
                 'x-api-key': config.apiKey,
                 'anthropic-version': '2023-06-01',
@@ -212,6 +219,7 @@ export class GoogleAdapter implements ProviderAdapter {
             providerId: this.id,
             modelId,
             url: `${baseUrl}/models/${cleanModel}:generateContent?key=${config.apiKey}`,
+            redirect: config.redirect,
             body: {
                 contents: [{role: 'user', parts: [{text: prompt}]}],
                 generationConfig: {
@@ -287,7 +295,7 @@ export class OllamaProvider implements ProviderAdapter {
             providerId: this.id,
             modelId,
             url: endpoint,
-            ...(config.local===true ? {redirect:'error' as const} : {}),
+            redirect: config.local === true ? 'error' : config.redirect,
             body,
             signal,
             timeoutMs,
