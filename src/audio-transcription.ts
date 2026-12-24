@@ -3,6 +3,7 @@
  * Scope: HTTP protocol and validation, no routing advice, automatic fallback, storage or analysis.
  */
 import {BlockList,isIP} from 'node:net'
+import {readBoundedResponseText,ResponseBodyError} from './response-body.ts'
 import type {GenerationResult, LlmFailure, ProviderConfig} from './types.ts'
 
 const formats={
@@ -59,6 +60,7 @@ export async function transcribeAudio(input:AudioInput,options:AudioTranscriptio
     const defaults:Record<string,string>={ollama:'http://127.0.0.1:11434',openrouter:'https://openrouter.ai/api/v1',groq:'https://api.groq.com/openai/v1',openai:'https://api.openai.com/v1'}
     try{
         const base=(config.id==='ollama'?config.host??config.baseUrl:config.baseUrl)??defaults[config.id]
+        if(!base)throw new Error()
         endpoint=new URL(base)
         const loopback=['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname)
         // A named local server must be a loopback or an explicitly configured private IP.
@@ -98,27 +100,14 @@ export async function transcribeAudio(input:AudioInput,options:AudioTranscriptio
             const kind=response.status===401||response.status===403?'authentication':response.status===429?'rate_limit':'provider'
             return failure(kind,'The selected provider could not transcribe this recording.',response.status)
         }
-        const reader=response.body?.getReader()
-        if(!reader)return failure('invalid_response','Transcription response was empty.')
-        const decoder=new TextDecoder('utf-8',{fatal:true})
-        let length=0,text=''
-        try{
-            while(true){
-                const chunk=await reader.read()
-                if(chunk.done)break
-                length+=chunk.value.length
-                if(length>maxResponseBytes){
-                    await reader.cancel().catch(()=>{})
-                    return failure('invalid_response','Transcription response exceeded the allowed size.')
-                }
-                text+=decoder.decode(chunk.value,{stream:true})
-            }
-            text+=decoder.decode()
-        }catch{
-            await reader.cancel().catch(()=>{})
+        if(!response.body)return failure('invalid_response','Transcription response was empty.')
+        let text:string
+        try{text=await readBoundedResponseText(response,maxResponseBytes,false)}catch(error){
+            if(error instanceof ResponseBodyError&&error.code==='response_size')
+                return failure('invalid_response','Transcription response exceeded the allowed size.')
             if(signal.aborted)throw new Error('Cancelled.')
             return failure('invalid_response','The transcription response could not be decoded.')
-        }finally{reader.releaseLock()}
+        }
         let data
         try{data=JSON.parse(text)}catch{return failure('invalid_response','The transcription response was not JSON.')}
         if(typeof data?.text!=='string'||data.text.length>32000)

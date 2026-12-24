@@ -81,6 +81,8 @@ export interface ProviderConfig {
     local?: boolean
     /** Refuse HTTP redirects at built-in provider boundaries. Omit to preserve normal transport behavior. */
     redirect?: 'error'
+    /** Optional maximum decoded HTTP response bytes for built-in generation transports. */
+    maxResponseBytes?: number
     /** Optional caller-supplied prices. Missing prices remain unknown. */
     pricing?: import('./metrics.ts').UsagePricing
     /** Caller-declared facts, never inferred from credentials. */

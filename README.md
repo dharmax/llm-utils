@@ -266,6 +266,8 @@ Do not put credentials or prompt/source content in `providerOptions`; it is inte
 
 For an explicitly trusted provider origin, set `redirect: 'error'` on its `ProviderConfig` (alongside `baseUrl` and `apiKey`, not inside `providerOptions`). Built-in inference adapters and explicit provider metadata probes then refuse HTTP redirects rather than forwarding a request body or credentials to the redirect target. Omitting the option preserves existing redirect behavior; explicitly local Ollama inference always refuses redirects. This is an HTTP transport boundary, not a routing policy: callers still need to select an eligible provider and avoid unapproved fallbacks.
 
+Set optional `maxResponseBytes` on the provider configuration to limit the HTTP response body for built-in text and image inference, including error responses. Use a positive safe integer. The transport counts actual decoded response bytes, refuses an oversized advertised body conservatively, and rejects malformed UTF-8. An over-limit response produces an `invalid_response` failure (`response_size`) rather than retaining or parsing the body. Omission preserves existing behavior; custom adapters must implement their own limits. Audio transcription retains its separate fixed maximum.
+
 ### 2. Typed Structured JSON (`asker.json()`)
 
 `asker.json()` combines three safety nets:

@@ -2,6 +2,7 @@
  * Responsibility: Translate neutral generation requests to built-in provider protocols.
  * Scope: HTTP provider inference; routing, policy and session lifecycle belong to the caller.
  */
+import {readBoundedResponseText,ResponseBodyError} from './response-body.ts'
 import {imageData,imageDataUrl,validateImages} from './image-input.ts'
 import type {
     GenerateOptions,
@@ -63,6 +64,7 @@ export class OpenAIAdapter implements ProviderAdapter {
             modelId,
             url: `${baseUrl}/responses`,
             redirect: config.redirect,
+            maxResponseBytes: config.maxResponseBytes,
             headers,
             body: {
                 ...(config.providerOptions ?? {}),
@@ -130,6 +132,7 @@ export class OpenAIAdapter implements ProviderAdapter {
             modelId,
             url: `${baseUrl}/chat/completions`,
             redirect: config.redirect,
+            maxResponseBytes: config.maxResponseBytes,
             headers,
             body: {
                 ...(config.providerOptions ?? {}),
@@ -185,6 +188,7 @@ export class AnthropicAdapter implements ProviderAdapter {
             modelId,
             url: `${baseUrl}/messages`,
             redirect: config.redirect,
+            maxResponseBytes: config.maxResponseBytes,
             headers: {
                 'x-api-key': config.apiKey,
                 'anthropic-version': '2023-06-01',
@@ -244,6 +248,7 @@ export class GoogleAdapter implements ProviderAdapter {
             modelId,
             url: `${baseUrl}/models/${cleanModel}:generateContent?key=${config.apiKey}`,
             redirect: config.redirect,
+            maxResponseBytes: config.maxResponseBytes,
             body: {
                 contents: [{role: 'user', parts: [{text: prompt},...(options.images??[]).map(image=>({inlineData:{mimeType:image.mimeType,data:imageData(image)}}))]}],
                 generationConfig: {
@@ -351,6 +356,7 @@ export class OllamaProvider implements ProviderAdapter {
             modelId,
             url: endpoint,
             redirect: config.local === true ? 'error' : config.redirect,
+            maxResponseBytes: config.maxResponseBytes,
             body,
             signal,
             timeoutMs:inferenceTimeout,
@@ -376,6 +382,7 @@ interface PostJsonOptions {
     url: string
     headers?: Record<string, string>
     redirect?: RequestRedirect
+    maxResponseBytes?: number
     body: Record<string, unknown>
     signal?: AbortSignal
     timeoutMs?: number
@@ -383,7 +390,9 @@ interface PostJsonOptions {
 }
 
 async function postJson(opts: PostJsonOptions): Promise<GenerationResult> {
-    const {providerId, modelId, url, headers, redirect, body, signal, timeoutMs, extract} = opts
+    const {providerId, modelId, url, headers, redirect, body, signal, timeoutMs, extract, maxResponseBytes} = opts
+    if(maxResponseBytes!==undefined&&(!Number.isSafeInteger(maxResponseBytes)||maxResponseBytes<=0))
+        return {ok:false,text:'',model:{providerId,modelId},failure:{kind:'configuration',code:'response_size_config',message:'Invalid provider response byte limit.',retryable:false,fatal:false}}
     try {
         let effectiveSignal: AbortSignal | undefined
 
@@ -411,7 +420,7 @@ async function postJson(opts: PostJsonOptions): Promise<GenerationResult> {
             ...(effectiveSignal ? {signal: effectiveSignal} : {}),
         })
 
-        const rawText = await response.text()
+        const rawText = maxResponseBytes===undefined?await response.text():await readBoundedResponseText(response,maxResponseBytes)
         let parsed: unknown
         try {
             parsed = rawText ? JSON.parse(rawText) : {}
@@ -440,6 +449,8 @@ async function postJson(opts: PostJsonOptions): Promise<GenerationResult> {
             raw: parsed,
         }
     } catch (err) {
+        if(err instanceof ResponseBodyError)
+            return {ok:false,text:'',model:{providerId,modelId},failure:{kind:'invalid_response',code:err.code,message:err.message,retryable:false,fatal:false}}
         return {
             ok: false,
             text: '',
