@@ -1,4 +1,5 @@
-import {childMetricsContext, emitMetric, type MetricsContext, type MetricsSink} from './metrics.ts'
+import type {MetricsContext, MetricsSink} from './metrics.ts'
+import {recordSystemOneMetric} from './system-one-metrics.ts'
 
 export type SystemOneQuality = 'low' | 'medium' | 'high'
 
@@ -374,32 +375,3 @@ export class FallbackSystemOne implements SystemOne {
 }
 
 
-function recordSystemOneMetric(
-  options: SystemOneAssessOptions,
-  backendId: string,
-  quality: SystemOneQuality,
-  questions: Readonly<Record<string, SystemOneQuestion>>,
-  latencyMs: number,
-  success: boolean,
-  available: boolean,
-  error?: string,
-): void {
-  const metrics = options.metrics ? childMetricsContext(options.metrics) : undefined
-  emitMetric(options.metricsSink, {
-    kind: 'system1',
-    timestamp: new Date().toISOString(),
-    backendId,
-    quality,
-    questionCount: Object.keys(questions).length,
-    questionTypes: [...new Set(Object.values(questions).map(question => question.type))],
-    available,
-    latencyMs,
-    success,
-    error,
-    traceId: metrics?.traceId,
-    spanId: metrics?.spanId,
-    parentSpanId: metrics?.parentSpanId,
-    taskClass: metrics?.taskClass,
-    tags: metrics?.tags,
-  })
-}

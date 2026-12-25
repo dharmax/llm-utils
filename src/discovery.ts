@@ -187,6 +187,14 @@ function remoteModels(rows:unknown[],providerId:string):ModelInfo[]|undefined{
             if(outputModalities!==undefined)model.outputModalities=outputModalities
             if(supportedParameters!==undefined)model.supportedParameters=supportedParameters
             if(supportedEndpoints!==undefined)model.supportedEndpoints=supportedEndpoints
+        }else if(providerId==='google'){
+            // Preserve provider-advertised methods instead of inferring generation from a model name.
+            const endpoints=labels(row.supportedGenerationMethods)
+            const context=positiveInt(row.inputTokenLimit)
+            const output=row.outputTokenLimit===0?0:positiveInt(row.outputTokenLimit)
+            if(endpoints!==undefined)model.supportedEndpoints=endpoints
+            if(context!==undefined)model.contextWindow=context
+            if(output!==undefined)model.maxOutputTokens=output
         }else if(providerId==='groq'){
             const context=positiveInt(row.context_window),output=positiveInt(row.max_completion_tokens)
             if(context!==undefined)model.contextWindow=context
