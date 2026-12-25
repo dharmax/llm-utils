@@ -94,3 +94,37 @@ test('Unbounded input and response, timeout, and undefined project credentials a
     expect(JSON.stringify(metrics)).not.toContain('fixture-key')
     expect(JSON.stringify(metrics)).not.toContain('short fictional text')
 })
+
+
+test('Official question and option identifiers are checked before a user submission leaves the host',async()=>{
+    let calls=0
+    const backend=new GoogleDecisionSystemOne({apiKey:'fixture-key',fetch:async(_url,options)=>{
+        calls++
+        const request=JSON.parse(String(options.body))
+        const [name,q]=Object.entries(request.questions)[0] as [string,{criteria:Record<string,string>}]
+        const [first,second]=Object.keys(q.criteria)
+        return Response.json({answers:{[name]:{type:'choice',choice:first,confidence:.5,probabilities:{[first!]:.5,[second!]:.5}}},usage:valid.usage})
+    }})
+    for(const name of ['', 'q'.repeat(65),'a b','question/one','חשוב','a\n','a\t']){
+        expect(await backend.assess('fictional',{[name]:questions.adult!})).toBeNull()
+    }
+    for(const id of ['', 'x'.repeat(129),'😀'.repeat(129),' leading','trailing ','inside\tspace','inside\nspace','inside\u00a0space','inside\u2003space','inside\uFEFFspace','control\u0085']){
+        expect(await backend.assess('fictional',{adult:{type:'choice',instructions:'Classify',criteria:{[id]:'First',other:'Second'}}})).toBeNull()
+    }
+    expect(calls).toBe(0)
+    const name='a'.repeat(62)+'-_', id='😀'.repeat(128)
+    const allowed=await backend.assess('fictional',{[name]:{type:'choice',instructions:'Classify',criteria:{[id]:'First','מותר כאן':'Second'}}})
+    expect(allowed?.answers[name]?.choice).toBe(id)
+    expect(calls).toBe(1)
+})
+
+test('A rounded tie may be selected, but even a slightly lower choice probability is not the winning choice',async()=>{
+    const q={topic:{type:'choice' as const,instructions:'Classify',criteria:{one:'One',two:'Two'}}}
+    for(const [one,two] of [[.499,.501],[.49,.51],[.5,.5]]){
+        const backend=new GoogleDecisionSystemOne({apiKey:'fixture-key',fetch:async()=>Response.json({answers:{topic:{
+            type:'choice',choice:'one',confidence:one,probabilities:{one,two}}},usage:valid.usage})})
+        const result=await backend.assess('fictional',q)
+        if(one===two)expect(result?.answers.topic?.choice).toBe('one')
+        else expect(result).toBeNull()
+    }
+})

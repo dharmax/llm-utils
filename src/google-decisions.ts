@@ -22,11 +22,14 @@ const probability=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(
 const text=(x:SystemOneEntry):string=>typeof x==='string'?x:JSON.stringify(x)
 const sameKeys=(x:Record<string,unknown>,keys:string[])=>Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k))
 const validCount=(n:number)=>n>=2&&n<=255
-const key=(value:string)=>value.length>0&&value.length<=128&&!/[\x00-\x1f\x7f]/u.test(value)
+const questionKey=(value:string)=>value.length>=1&&value.length<=64&&!/[^A-Za-z0-9_-]/.test(value)
+const optionKey=(value:string)=>value.length>0&&[...value].length<=128&&
+    new TextEncoder().encode(value).length<=512&&value.trim()===value&&
+    !/[\p{White_Space}\p{Cc}\uFEFF]/u.test(value.replaceAll(' ',''))
 
 function wireQuestions(questions:Readonly<Record<string,SystemOneQuestion>>){
     const entries=Object.entries(questions)
-    if(!entries.length||entries.length>1000||entries.some(([name])=>!key(name)))throw RangeError()
+    if(!entries.length||entries.length>1000||entries.some(([name])=>!questionKey(name)))throw RangeError()
     return Object.fromEntries(entries.map(([name,q])=>{
         if(q.instructions===undefined||q.instructions===null||!text(q.instructions).trim())throw RangeError()
         const instructions=text(q.instructions)
@@ -39,7 +42,7 @@ function wireQuestions(questions:Readonly<Record<string,SystemOneQuestion>>){
         }
         if(q.type==='choice'){
             const choices=Object.entries(q.criteria)
-            if(!validCount(choices.length)||choices.some(([k])=>!key(k)))throw RangeError()
+            if(!validCount(choices.length)||choices.some(([k])=>!optionKey(k)))throw RangeError()
             return [name,{type:q.type,instructions,criteria:Object.fromEntries(choices.map(([k,v])=>[k,v===null?'':text(v)]))}]
         }
         if(q.type!=='score'||!validCount(q.criteria.length)||q.criteria.some(v=>v===null||!text(v).trim()))throw RangeError()
@@ -62,7 +65,7 @@ function checkedAnswer(q:SystemOneQuestion,value:unknown):SystemOneAnswer|undefi
     if(q.type==='choice'){
         if(typeof value.choice!=='string'||!Object.hasOwn(probabilities,value.choice))return
         const p=probabilities[value.choice]!
-        if(Math.abs(confidence-p)>.02||Math.max(...Object.values(probabilities))-p>.02)return
+        if(Math.abs(confidence-p)>.02||Math.max(...Object.values(probabilities))-p>Number.EPSILON)return
         return {type:q.type,choice:value.choice,confidence,probabilities}
     }
     if(typeof value.score!=='number'||!Number.isFinite(value.score)||value.score<0||value.score>keys.length-1)return
